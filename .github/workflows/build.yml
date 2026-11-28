@@ -54,21 +54,30 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt "pyinstaller>=6.6"
 
-      - name: Okno otevřené z menu ikonky nesmí zamrznout
+      - name: Okno nesmí zamrznout (ikonka u hodin, vytahování dopředu)
         # Skutečná ikonka + skutečné okno (WebView2). "stara" = chování verze 2.2.2 jen pro
         # porovnání (smí zamrznout), "nova" = současný kód (musí reagovat).
         shell: pwsh
+        env:
+          PYTHONUTF8: "1"
         run: |
-          foreach ($mode in "stara", "nova") {
-            $p = Start-Process -FilePath python -ArgumentList "tests/windows/okno_z_ikonky.py", $mode `
-                 -RedirectStandardOutput "ikonka-$mode.json" -RedirectStandardError "ikonka-$mode.err" -PassThru -NoNewWindow
+          function Zkus($script, $mode, $limit) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($script) + "-$mode"
+            $p = Start-Process -FilePath python -ArgumentList "tests/windows/$script", $mode `
+                 -RedirectStandardOutput "$name.out" -RedirectStandardError "$name.err" -PassThru -NoNewWindow
             $null = $p.Handle
-            if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; "[$mode] nedoběhlo do 150 s, proces ukončen" }
-            Get-Content "ikonka-$mode.json" -ErrorAction SilentlyContinue
-            Get-Content "ikonka-$mode.err" -Tail 15 -ErrorAction SilentlyContinue
-            "[$mode] návratový kód: $($p.ExitCode)"
-            if ($mode -eq "nova" -and $p.ExitCode -ne 0) { throw "Okno otevřené z menu ikonky nereaguje" }
+            $ok = $p.WaitForExit($limit * 1000)
+            if (-not $ok) { Stop-Process -Id $p.Id -Force }
+            Get-Content "$name.out" -ErrorAction SilentlyContinue | Write-Host
+            Get-Content "$name.err" -Tail 15 -ErrorAction SilentlyContinue | Write-Host
+            $code = if ($ok) { $p.ExitCode } else { "zamrzlo (nedoběhlo do $limit s)" }
+            Write-Host "[$name] výsledek: $code"
+            return ($ok -and $p.ExitCode -eq 0)
           }
+          Zkus "okno_z_ikonky.py" "stara" 150 | Out-Null
+          Zkus "okno_zatez.py" "stara" 90 | Out-Null
+          if (-not (Zkus "okno_z_ikonky.py" "nova" 150)) { throw "Okno otevřené z menu ikonky nereaguje" }
+          if (-not (Zkus "okno_zatez.py" "nova" 150)) { throw "Okno při vytahování dopředu zamrzlo" }
 
       - name: Rychlejší snímání obrazovky (volitelné)
         continue-on-error: true
