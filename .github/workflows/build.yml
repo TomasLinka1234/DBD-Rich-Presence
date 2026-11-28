@@ -54,6 +54,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt "pyinstaller>=6.6"
 
+      - name: Okno otevřené z menu ikonky nesmí zamrznout
+        # Skutečná ikonka + skutečné okno (WebView2). "stara" = chování verze 2.2.2 jen pro
+        # porovnání (smí zamrznout), "nova" = současný kód (musí reagovat).
+        shell: pwsh
+        run: |
+          foreach ($mode in "stara", "nova") {
+            $p = Start-Process -FilePath python -ArgumentList "tests/windows/okno_z_ikonky.py", $mode `
+                 -RedirectStandardOutput "ikonka-$mode.json" -RedirectStandardError "ikonka-$mode.err" -PassThru -NoNewWindow
+            $null = $p.Handle
+            if (-not $p.WaitForExit(150000)) { Stop-Process -Id $p.Id -Force; "[$mode] nedoběhlo do 150 s, proces ukončen" }
+            Get-Content "ikonka-$mode.json" -ErrorAction SilentlyContinue
+            Get-Content "ikonka-$mode.err" -Tail 15 -ErrorAction SilentlyContinue
+            "[$mode] návratový kód: $($p.ExitCode)"
+            if ($mode -eq "nova" -and $p.ExitCode -ne 0) { throw "Okno otevřené z menu ikonky nereaguje" }
+          }
+
       - name: Rychlejší snímání obrazovky (volitelné)
         continue-on-error: true
         run: pip install "dxcam==0.3.0"

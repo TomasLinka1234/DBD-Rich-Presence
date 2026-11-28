@@ -117,6 +117,8 @@ po menších dávkách).
   čtení počká.
 - **Černá obrazovka / nic se nečte:** přepni hru na *Windowed Fullscreen*.
 - **Hra se seká:** v nastavení dej `"vlakna_ocr": 1`.
+- **Okno po otevření z ikonky zamrzne** (Statistiky, Nastavení): chyba verzí 2.2.0–2.2.2,
+  opravená ve 2.2.3. Stáhni nejnovější verzi a starý `.exe` smaž, ať se omylem nespouští.
 - **Špatně pozná postavu nebo mapu:** pošli screenshot ze hry a log.
 
 Všechna data programu (nastavení, log, stav, statistiky) jsou v `%APPDATA%\DbD Rich Presence`.

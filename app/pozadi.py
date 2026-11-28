@@ -27,6 +27,7 @@ from paths import CONFIG, DATA, FROZEN, ICON_PNG, ICON_SMALL, LOG_FILE, ensure_d
 log = logging.getLogger("dbd")
 
 COLORS = {"wait": (138, 143, 152), "live": (59, 165, 93), "nodiscord": (240, 160, 32), "error": (237, 66, 69)}
+FORCE_EXIT_AFTER = 15.0     # s; když se po "Ukončit" něco zasekne, program se ukončí natvrdo
 
 
 def fix_streams() -> None:
@@ -111,7 +112,10 @@ class App:
         self.window = None
         self.quitting = False
         self.icon = None
+        self.hwnd: int | None = None          # okno aplikace ve Windows (zjistí se před prvním zobrazením)
         self.pending_tab: str | None = None
+        self._show_lock = threading.Lock()
+        self._exit_timer: threading.Timer | None = None
         self.updates = UpdateChecker()
         self.icons = {k: icon_image(k) for k in COLORS}
         self.worker_thread = threading.Thread(target=self._worker, name="runner", daemon=True)
@@ -189,6 +193,16 @@ class App:
         self.refresh_tray()
 
     # ---------------------------------------------------------- okno
+    @staticmethod
+    def _bg(fn, *args) -> None:
+        """Akci z menu ikonky spustit ve vlastním vlákně, ne ve vlákně ikonky.
+
+        Menu ikonky běží uvnitř okenní procedury vlákna ikonky a pystray těsně předtím
+        dá své skryté okno do popředí. Když pak to vlákno čekalo, až se ukáže okno
+        aplikace, Windows při aktivaci okna čekal zase na vlákno ikonky: obě se navzájem
+        zablokovala a okno zamrzlo (Statistiky / Nastavení / Otevřít z menu, verze 2.2.0–2.2.2)."""
+        threading.Thread(target=fn, args=args, name="akce", daemon=True).start()
+
     def show_window(self, tab: str | None = None) -> None:
         if not self.ui or self.window is None:
             if tab == "settings":
@@ -197,15 +211,22 @@ class App:
                 self._open_stats_report()
             return
         if tab:
-            self.pending_tab = tab
-        w = self.window          # záložku si okno vyzvedne samo při dalším dotazu na stav (do 1 s)
+            self.pending_tab = tab   # záložku si okno vyzvedne samo při dalším dotazu na stav (do 1 s)
+        if not self._show_lock.acquire(blocking=False):
+            return                   # okno se právě ukazuje, podruhé to není potřeba
         try:
-            w.show()
-            w.restore()
-            w.on_top = True       # vytáhnout dopředu, i když je pod hrou
-            w.on_top = False
+            w = self.window
+            if w is None:
+                return
+            w.show()                 # na vlákně okna: ukázat a aktivovat
+            from winutil import bring_to_front
+
+            if not bring_to_front(self.hwnd):   # i když je pod hrou nebo v liště
+                w.restore()
         except Exception:
             log.debug("Okno nejde ukázat", exc_info=True)
+        finally:
+            self._show_lock.release()
 
     def hide_window(self) -> None:
         w = self.window
@@ -240,11 +261,27 @@ class App:
 
     # ---------------------------------------------------------- konec
     def quit(self) -> None:
+        self._arm_force_exit()
         self.quitting = True
         self.stop_all.set()
         if self.run_stop is not None:
             self.run_stop.set()
         self._close_ui()
+
+    def _arm_force_exit(self) -> None:
+        """Pojistka: kdyby se při ukončování něco zaseklo (okno nereaguje), ať program
+        nezůstane viset na pozadí a nejde spustit znovu."""
+        if self._exit_timer is None:
+            t = threading.Timer(FORCE_EXIT_AFTER, self._force_exit)
+            t.daemon = True
+            t.start()
+            self._exit_timer = t
+
+    @staticmethod
+    def _force_exit() -> None:
+        log.warning("Program se do %d s neukončil (něco nereaguje), končím natvrdo.", FORCE_EXIT_AFTER)
+        logging.shutdown()
+        os._exit(0)
 
     def _close_ui(self) -> None:
         self.quitting = True
@@ -278,13 +315,14 @@ class App:
             icon.update_menu()
 
         no_ui = lambda item: not self.ui  # noqa: E731
+        # Všechno, co sahá na okno aplikace, mimo vlákno ikonky (viz _bg).
         return pystray.Menu(
             pystray.MenuItem(lambda item: self.status[1][:110], None, enabled=False),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Otevřít", lambda icon, item: self.show_window(), default=True,
+            pystray.MenuItem("Otevřít", lambda icon, item: self._bg(self.show_window), default=True,
                              visible=lambda item: self.ui),
-            pystray.MenuItem("Statistiky", lambda icon, item: self.show_window("stats")),
-            pystray.MenuItem("Nastavení", lambda icon, item: self.show_window("settings")),
+            pystray.MenuItem("Statistiky", lambda icon, item: self._bg(self.show_window, "stats")),
+            pystray.MenuItem("Nastavení", lambda icon, item: self._bg(self.show_window, "settings")),
             pystray.MenuItem("Otevřít log", lambda icon, item: open_path(LOG_FILE), visible=no_ui),
             pystray.MenuItem("Otevřít složku s daty", lambda icon, item: open_path(DATA), visible=no_ui),
             pystray.Menu.SEPARATOR,
@@ -293,7 +331,7 @@ class App:
             pystray.MenuItem("Spouštět se zapnutím Windows", toggle_autostart,
                              checked=lambda item: autostart.is_enabled()),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Ukončit", lambda icon, item: self.quit()),
+            pystray.MenuItem("Ukončit", lambda icon, item: self._bg(self.quit)),
         )
 
     def run(self) -> int:

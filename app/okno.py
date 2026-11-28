@@ -169,6 +169,7 @@ class Api:
 
     def __init__(self, app) -> None:
         self._app = app
+        self._file_stats: tuple[tuple[int, int], object] | None = None
 
     # ---------------------------------------------------------- domů
     def state(self) -> dict:
@@ -263,9 +264,18 @@ class Api:
         tracker = getattr(r, "tracker", None)
         if tracker is not None and tracker.stats is not None:
             return tracker.stats
-        from stats import Stats
+        # Zápasy se zrovna nepočítají (nebo se program teprve spouští): číst soubor,
+        # ale znovu jen tehdy, když se změnil (okno se ptá každou sekundu).
+        try:
+            st = STATS.stat()
+        except OSError:
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        if self._file_stats is None or self._file_stats[0] != key:
+            from stats import Stats
 
-        return Stats(STATS) if STATS.exists() else None
+            self._file_stats = (key, Stats(STATS))
+        return self._file_stats[1]
 
     def dashboard(self, period: str = "week", role: str = "all") -> dict:
         from stats import dashboard
@@ -420,16 +430,26 @@ def _logo_data_uri(size: int = 160) -> str:
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
-def _dark_title_bar(window) -> None:
+def _hwnd_of(window) -> int | None:
+    """Číslo okna ve Windows (HWND). Volat na vlákně okna (třeba v before_show)."""
+    try:
+        return int(window.native.Handle.ToInt64()) or None
+    except Exception:
+        log.debug("HWND okna nejde zjistit", exc_info=True)
+        return None
+
+
+def _dark_title_bar(hwnd: int | None) -> None:
     """Tmavý horní pruh okna i při světlém motivu Windows (celá aplikace je tmavá)."""
+    if not hwnd:
+        return
     try:
         import ctypes
 
-        hwnd = int(window.native.Handle.ToInt32())
         dwm = ctypes.windll.dwmapi
         for attr, value in ((20, 1), (35, 0x00100E0E), (36, 0x00E8EBEC)):   # tmavý režim, barva pruhu, barva textu
             v = ctypes.c_int(value)
-            dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+            dwm.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attr, ctypes.byref(v), ctypes.sizeof(v))
     except Exception:
         log.debug("Tmavý pruh okna nejde nastavit", exc_info=True)
 
@@ -449,8 +469,9 @@ def available() -> tuple[bool, str]:
     return True, ""
 
 
-def run_window(app, hidden: bool) -> None:
-    """Vytvoří okno a spustí smyčku GUI (blokuje hlavní vlákno, dokud se okno nezavře úplně)."""
+def run_window(app, hidden: bool, on_start=None) -> None:
+    """Vytvoří okno a spustí smyčku GUI (blokuje hlavní vlákno, dokud se okno nezavře úplně).
+    on_start (pro testy) se spustí ve vlastním vlákně, jakmile smyčka GUI běží."""
     import webview
 
     window = webview.create_window(
@@ -459,8 +480,12 @@ def run_window(app, hidden: bool) -> None:
     app.window = window
     window.events.closing += app.on_window_closing
     if os.name == "nt":
-        window.events.before_show += _dark_title_bar
+        def before_show(window) -> None:      # běží na vlákně okna, ještě před prvním zobrazením
+            app.hwnd = _hwnd_of(window)
+            _dark_title_bar(app.hwnd)
+
+        window.events.before_show += before_show
     storage = DATA / "okno"
     storage.mkdir(parents=True, exist_ok=True)
-    webview.start(gui=os.environ.get("DBD_RP_GUI", "edgechromium"), private_mode=False, storage_path=str(storage),
-                  icon=str(ICON_ICO) if ICON_ICO.exists() else None)
+    webview.start(on_start, gui=os.environ.get("DBD_RP_GUI", "edgechromium"), private_mode=False,
+                  storage_path=str(storage), icon=str(ICON_ICO) if ICON_ICO.exists() else None)

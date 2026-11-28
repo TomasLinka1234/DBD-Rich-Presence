@@ -36,6 +36,23 @@ if IS_WINDOWS:
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _k32.CloseHandle.restype = wintypes.BOOL
 
+    _u32 = ctypes.WinDLL("user32", use_last_error=True)
+    _u32.IsWindow.argtypes = [wintypes.HWND]
+    _u32.IsWindow.restype = wintypes.BOOL
+    _u32.IsIconic.argtypes = [wintypes.HWND]
+    _u32.IsIconic.restype = wintypes.BOOL
+    _u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    _u32.ShowWindow.restype = wintypes.BOOL
+    _u32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    _u32.SetWindowPos.restype = wintypes.BOOL
+    _u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    _u32.SetForegroundWindow.restype = wintypes.BOOL
+
+SW_RESTORE = 9
+HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
+SWP_NOSIZE, SWP_NOMOVE, SWP_SHOWWINDOW = 0x0001, 0x0002, 0x0040
+
 
 class SingleInstance:
     """Drží pojmenovaný mutex, dokud program běží. `ok` = jsme jediná kopie."""
@@ -159,6 +176,29 @@ def webview2_version() -> str | None:
         except OSError:
             continue
     return None
+
+
+def bring_to_front(hwnd: int | None) -> bool:
+    """Vytáhne okno dopředu, i přes hru v okně přes celou obrazovku: obnoví ho z lišty,
+    na okamžik ho dá „vždy navrchu“ a zkusí ho aktivovat.
+
+    Jde to přímo přes Win32 (ctypes), ne přes vlastnosti okna v pywebview: ctypes během
+    volání pouští zámek Pythonu (GIL), takže vlákno okna může mezitím v klidu zpracovat
+    zprávy, které mu Windows při přesunu okna posílá. True = okno existuje."""
+    if not IS_WINDOWS or not hwnd:
+        return False
+    try:
+        if not _u32.IsWindow(hwnd):
+            return False
+        if _u32.IsIconic(hwnd):
+            _u32.ShowWindow(hwnd, SW_RESTORE)
+        flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+        _u32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+        _u32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        _u32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
 
 
 def message_box(text: str, title: str = "DbD Rich Presence", error: bool = False) -> None:

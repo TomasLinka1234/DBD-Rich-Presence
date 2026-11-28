@@ -525,9 +525,14 @@ function renderToday(t, recent) {
     : `<li class="muted">Dnes zatím žádný zápas.</li>`;
 }
 
+// Dotazy na Python se nesmí kupit: když jeden ještě běží (Python má zrovna plno práce
+// se čtením obrazovky), další se nepošle a stav se obnoví až po něm.
+let refreshing = false;
 async function refresh() {
-  const st = await call("state");
-  if (st) renderState(st);
+  if (refreshing) return;
+  refreshing = true;
+  try { const st = await call("state"); if (st) renderState(st); }
+  finally { refreshing = false; }
 }
 async function firstRun(yes) { const st = await call("first_run_answer", yes); if (st) renderState(st); toast(yes ? "Spouštění se zapnutím Windows je zapnuté" : "Dobře, kdykoli to zapneš v Nastavení"); }
 $("#pause-btn").addEventListener("click", async () => {
@@ -546,10 +551,18 @@ function segInit(id, key) {
 }
 segInit("seg-period", "period"); segInit("seg-role", "role");
 
+let statsLoading = false, statsAgain = false;
 async function loadStats() {
-  const d = await call("dashboard", S.period, S.role);
-  S.statsAt = Date.now();
-  if (d) renderStats(d);
+  if (statsLoading) { statsAgain = true; return; }   // přepnutí období během načítání: načíst ještě jednou
+  statsLoading = true;
+  try {
+    const d = await call("dashboard", S.period, S.role);
+    S.statsAt = Date.now();
+    if (d) renderStats(d);
+  } finally {
+    statsLoading = false;
+    if (statsAgain) { statsAgain = false; loadStats(); }
+  }
 }
 const PERIOD_TXT = { today: "dnes", week: "tento týden", month: "tento měsíc", all: "celkem" };
 
