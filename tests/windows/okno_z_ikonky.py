@@ -1,8 +1,9 @@
-"""Windows (CI): zamrzne okno, když se otevře z menu ikonky u hodin?
+"""Windows (CI): otevře se okno z menu ikonky u hodin a reaguje?
 
 Spustí skutečnou ikonku (pystray) a skutečné okno aplikace (pywebview + WebView2) stejně
 jako program a "klikne" v menu ikonky na Statistiky tak, jak to dělá pystray: uvnitř
-okenní procedury vlákna ikonky, když je skryté okno ikonky v popředí.
+okenní procedury vlákna ikonky, když je skryté okno ikonky v popředí. (Samotné zamrzání
+ve 2.2.2 se tady na čistém počítači neprojeví, to ukazuje okno_zatez.py.)
 
     python tests/windows/okno_z_ikonky.py nova    # současný kód: okno musí reagovat
     python tests/windows/okno_z_ikonky.py stara   # chování verze 2.2.2, jen pro porovnání

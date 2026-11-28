@@ -1,4 +1,7 @@
-"""Ikonka u hodin a okno: akce z menu ikonky nesmí čekat na okno (zamrzání ve 2.2.0–2.2.2)."""
+"""Ikonka u hodin a okno: akce z menu ikonky nečekají na okno, okno se ukazuje jednou, Ukončit má pojistku.
+
+Samotné zamrzání ve 2.2.0–2.2.2 (vytahování okna dopředu přes pythonnet) zkouší na Windows
+tests/windows/okno_zatez.py se skutečným oknem."""
 
 import threading
 import time

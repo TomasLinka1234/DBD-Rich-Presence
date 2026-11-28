@@ -197,10 +197,8 @@ class App:
     def _bg(fn, *args) -> None:
         """Akci z menu ikonky spustit ve vlastním vlákně, ne ve vlákně ikonky.
 
-        Menu ikonky běží uvnitř okenní procedury vlákna ikonky a pystray těsně předtím
-        dá své skryté okno do popředí. Když pak to vlákno čekalo, až se ukáže okno
-        aplikace, Windows při aktivaci okna čekal zase na vlákno ikonky: obě se navzájem
-        zablokovala a okno zamrzlo (Statistiky / Nastavení / Otevřít z menu, verze 2.2.0–2.2.2)."""
+        Menu ikonky běží uvnitř okenní procedury vlákna ikonky. To vlákno má hned zase
+        zpracovávat zprávy Windows, ne čekat na okno aplikace (ukázat, zavřít)."""
         threading.Thread(target=fn, args=args, name="akce", daemon=True).start()
 
     def show_window(self, tab: str | None = None) -> None:
@@ -219,6 +217,9 @@ class App:
             if w is None:
                 return
             w.show()                 # na vlákně okna: ukázat a aktivovat
+            # Dopředu přes Win32 (ctypes), ne přes w.on_top: pythonnet při nastavení vlastnosti
+            # okna drží zámek Pythonu (GIL), a když vlákno okna zrovna čekalo na Python
+            # (stránka se ptá na stav), zamrzl celý program (verze 2.2.0–2.2.2).
             from winutil import bring_to_front
 
             if not bring_to_front(self.hwnd):   # i když je pod hrou nebo v liště
